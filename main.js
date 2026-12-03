@@ -220,9 +220,9 @@ module.exports = class ZoteroRefs extends Plugin {
 
 // ---------- helpers ----------
 
-// 書誌の書式によらず DOI を拾う（末尾の句読点は除く）
+// 書誌の書式によらず DOI を拾う（末尾の句読点と、BibTeX の `doi = {…}` の括弧は除く）
 function extractDoi(text) {
-  return (text ?? '').match(/\b10\.\d{4,9}\/[^\s"<>]+/)?.[0].replace(/[.,;:)\]]+$/, '') ?? null;
+  return (text ?? '').match(/\b10\.\d{4,9}\/[^\s"<>{}]+/)?.[0].replace(/[.,;:)\]]+$/, '') ?? null;
 }
 
 // 自動確認で反応するのは Zotero の書誌らしいテキストだけ（DOI と出版年があり、長すぎない）
@@ -231,9 +231,49 @@ function looksLikeCitation(text) {
   return !!doi && text.length > doi.length + 20 && text.length <= 1000 && /\b(19|20)\d{2}\b/.test(text);
 }
 
-// Chicago など題名を引用符で囲む書式から題名を拾う
+// BibTeX なら title フィールドから、Chicago など題名を引用符で囲む書式なら引用符の中から題名を拾う
 function extractTitle(text) {
-  return (text ?? '').match(/[“"]([^”"]+)[”"]/)?.[1].trim().replace(/[,.]$/, '') || null;
+  return (
+    extractBibtexField(text, 'title') ||
+    (text ?? '').match(/[“"]([^”"]+)[”"]/)?.[1].trim().replace(/[,.]$/, '') ||
+    null
+  );
+}
+
+// BibTeX の `name = {…}` または `name = "…"` の値を取る。入れ子の {} は外す
+function extractBibtexField(text, name) {
+  const s = text ?? '';
+  if (!/^\s*@\w+\s*[{(]/.test(s)) return null;
+  const m = new RegExp(`(?:^|[,\\s])${name}\\s*=\\s*([{"])`, 'i').exec(s);
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  let value = '';
+  if (m[1] === '"') {
+    const end = s.indexOf('"', i);
+    if (end < 0) return null;
+    value = s.slice(i, end);
+  } else {
+    let depth = 1;
+    for (; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '\\') {
+        value += ch + (s[i + 1] ?? '');
+        i++;
+        continue;
+      }
+      if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) break;
+      value += ch;
+    }
+    if (depth !== 0) return null;
+  }
+  return (
+    value
+      .replace(/[{}]/g, '')
+      .replace(/\\([&%$#_])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim() || null
+  );
 }
 
 function normalizeDoi(doi) {
